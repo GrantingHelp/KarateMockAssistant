@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Karate Mock Debugger</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --font-sans: system-ui, -apple-system, sans-serif;
+    --font-mono: 'Fira Mono', 'Cascadia Code', 'Consolas', monospace;
+    --color-background-primary: #ffffff;
+    --color-background-secondary: #f5f4f0;
+    --color-background-tertiary: #eeede8;
+    --color-text-primary: #1a1a18;
+    --color-text-secondary: #5f5e5a;
+    --color-text-tertiary: #888780;
+    --color-border-tertiary: rgba(0,0,0,0.12);
+    --color-border-secondary: rgba(0,0,0,0.22);
+    --color-border-primary: rgba(0,0,0,0.35);
+    --border-radius-md: 8px;
+    --border-radius-lg: 12px;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --color-background-primary: #1e1e1c;
+      --color-background-secondary: #272725;
+      --color-background-tertiary: #2e2e2b;
+      --color-text-primary: #e8e6df;
+      --color-text-secondary: #9c9a92;
+      --color-text-tertiary: #6b6965;
+      --color-border-tertiary: rgba(255,255,255,0.1);
+      --color-border-secondary: rgba(255,255,255,0.18);
+      --color-border-primary: rgba(255,255,255,0.28);
+    }
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background: var(--color-background-primary);
+    color: var(--color-text-primary);
+    padding: 24px;
+    max-width: 760px;
+    margin: 0 auto;
+  }
+
+  h1 {
+    font-size: 16px;
+    font-weight: 500;
+    color: var(--color-text-primary);
+    margin-bottom: 20px;
+    letter-spacing: -0.01em;
+  }
+  h1 span { color: var(--color-text-tertiary); font-weight: 400; }
+
+  .phase-tabs {
+    display: flex;
+    gap: 4px;
+    margin-bottom: 16px;
+    border-bottom: 0.5px solid var(--color-border-tertiary);
+  }
+  .tab {
+    padding: 8px 16px;
+    font-size: 13px;
+    cursor: pointer;
+    border: none;
+    background: none;
+    color: var(--color-text-secondary);
+    border-bottom: 2px solid transparent;
+    margin-bottom: -1px;
+    font-family: var(--font-sans);
+    transition: color 0.15s;
+  }
+  .tab.active { color: var(--color-text-primary); border-bottom-color: var(--color-text-primary); font-weight: 500; }
+  .tab:disabled { opacity: 0.4; cursor: not-allowed; }
+  .tab:not(:disabled):hover { color: var(--color-text-primary); }
+
+  .phase { display: none; }
+  .phase.active { display: block; }
+
+  textarea {
+    width: 100%;
+    height: 180px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 10px;
+    border: 0.5px solid var(--color-border-secondary);
+    border-radius: var(--border-radius-md);
+    background: var(--color-background-secondary);
+    color: var(--color-text-primary);
+    resize: vertical;
+  }
+  textarea:focus { outline: none; border-color: var(--color-border-primary); }
+
+  button.primary {
+    padding: 8px 18px;
+    font-size: 13px;
+    font-family: var(--font-sans);
+    border: 0.5px solid var(--color-border-secondary);
+    border-radius: var(--border-radius-md);
+    background: var(--color-text-primary);
+    color: var(--color-background-primary);
+    cursor: pointer;
+    transition: opacity 0.15s;
+  }
+  button.primary:hover { opacity: 0.82; }
+
+  button.secondary {
+    padding: 6px 12px;
+    font-size: 12px;
+    font-family: var(--font-sans);
+    border: 0.5px solid var(--color-border-secondary);
+    border-radius: var(--border-radius-md);
+    background: transparent;
+    color: var(--color-text-secondary);
+    cursor: pointer;
+    transition: background 0.15s;
+  }
+  button.secondary:hover { background: var(--color-background-secondary); }
+
+  .mock-entry {
+    border: 0.5px solid var(--color-border-tertiary);
+    border-radius: var(--border-radius-lg);
+    margin-bottom: 10px;
+    overflow: hidden;
+  }
+  .mock-entry-header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 14px;
+    cursor: pointer;
+    background: var(--color-background-secondary);
+    transition: background 0.12s;
+  }
+  .mock-entry-header:hover { background: var(--color-background-tertiary); }
+
+  .method-badge {
+    font-size: 11px;
+    font-weight: 500;
+    padding: 2px 7px;
+    border-radius: 4px;
+    font-family: var(--font-sans);
+    white-space: nowrap;
+  }
+  .method-GET  { background: #EAF3DE; color: #3B6D11; }
+  .method-POST { background: #E6F1FB; color: #185FA5; }
+  .method-ANY  { background: #F1EFE8; color: #5F5E5A; }
+
+  .path-text {
+    font-size: 12px;
+    color: var(--color-text-primary);
+    font-family: var(--font-mono);
+    flex: 1;
+    word-break: break-all;
+  }
+  .hit-badge { font-size: 11px; color: var(--color-text-secondary); white-space: nowrap; }
+  .line-badge { font-size: 11px; color: var(--color-text-tertiary); white-space: nowrap; }
+  .annotated-dot { width: 7px; height: 7px; border-radius: 50%; background: #1D9E75; flex-shrink: 0; }
+
+  .constraint-text {
+    font-size: 11px;
+    color: var(--color-text-secondary);
+    font-family: var(--font-mono);
+    padding: 4px 14px 8px;
+    background: var(--color-background-secondary);
+    border-bottom: 0.5px solid var(--color-border-tertiary);
+  }
+
+  .annotation-body { padding: 12px 14px; display: none; }
+  .annotation-body.open { display: block; }
+  .annotation-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .field-group { display: flex; flex-direction: column; gap: 4px; }
+  .field-group.full { grid-column: 1 / -1; }
+  .field-label {
+    font-size: 11px;
+    color: var(--color-text-secondary);
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .field-input {
+    font-size: 12px;
+    padding: 6px 8px;
+    border: 0.5px solid var(--color-border-secondary);
+    border-radius: var(--border-radius-md);
+    background: var(--color-background-primary);
+    color: var(--color-text-primary);
+    font-family: var(--font-sans);
+  }
+  .field-input:focus { outline: none; border-color: var(--color-border-primary); }
+  .related-row { display: grid; grid-template-columns: 1fr 80px 1fr; gap: 6px; }
+
+  .empty-state {
+    text-align: center;
+    padding: 40px 20px;
+    color: var(--color-text-secondary);
+    font-size: 13px;
+  }
+  .parse-row { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+  .parse-summary { font-size: 12px; color: var(--color-text-secondary); }
+  .hint { font-size: 12px; color: var(--color-text-secondary); margin-bottom: 10px; }
+</style>
+</head>
+<body>
+
+<h1>Karate Mock Debugger <span>/ debug session</span></h1>
+
+<div class="phase-tabs">
+  <button class="tab active" onclick="switchTab(0)">① Parse</button>
+  <button class="tab" id="tab-annotate" onclick="switchTab(1)" disabled>② Annotate</button>
+  <button class="tab" id="tab-viz" onclick="switchTab(2)" disabled>③ Visualize</button>
+</div>
+
+<div class="phase active" id="phase-0">
+  <p class="hint">Paste your Karate mock log output below. Auth calls (<code>/auth/logon*</code>) are automatically filtered.</p>
+  <textarea id="log-input" placeholder="2026-04-20T18:20:07.507-05:00 DEBUG [com.intuit.karate.():] scenario matched at line 151: pathMatches('/location/branch/{peopleSoftId}') && pathParams.peopleSoftId == '1011011'
+..."></textarea>
+  <div class="parse-row">
+    <button class="primary" onclick="parseLog()">Parse Log</button>
+    <span class="parse-summary" id="parse-summary"></span>
+  </div>
+</div>
+
+<div class="phase" id="phase-1">
+  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+    <p class="hint" style="margin:0;">Click any entry to add annotations. <span style="color:#1D9E75;">●</span> = annotated</p>
+    <button class="secondary" onclick="switchTab(2)">View Visualization →</button>
+  </div>
+  <div id="entries-list"></div>
+</div>
+
+<div class="phase" id="phase-2">
+  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+    <p class="hint" style="margin:0;">Call flow with annotation links. Green dashed arrows show <em>Related Call</em> connections.</p>
+    <button class="secondary" onclick="switchTab(1)">← Back to Annotate</button>
+  </div>
+  <div id="viz-canvas"><div class="empty-state">No data to visualize yet. Parse a log first.</div></div>
+</div>
+
+<script>
+let entries = [];
+let annotations = {};
+
+function switchTab(idx) {
+  document.querySelectorAll('.phase').forEach((p,i) => p.classList.toggle('active', i === idx));
+  document.querySelectorAll('.tab').forEach((t,i) => t.classList.toggle('active', i === idx));
+  if (idx === 2) renderViz();
+}
+
+function parseLog() {
+  const raw = document.getElementById('log-input').value.trim();
+  if (!raw) return;
+
+  const lines = raw.split('\n');
+  const counts = {};
+  const order = [];
+  const map = {};
+
+  for (const line of lines) {
+    const m = line.match(/scenario matched at line (\d+): (.+)$/);
+    if (!m) continue;
+    const lineNum = parseInt(m[1]);
+    const condition = m[2].trim();
+
+    if (condition.includes("pathMatches('/auth/logon")) continue;
+
+    const pathM = condition.match(/pathMatches\('([^']+)'\)/);
+    const methodM = condition.match(/methodIs\('([^']+)'\)/i);
+    const path = pathM ? pathM[1] : condition;
+    const method = methodM ? methodM[1].toUpperCase() : 'ANY';
+
+    let constraints = condition
+      .replace(/pathMatches\('[^']+'\)/, '')
+      .replace(/methodIs\('[^']+'\)/i, '')
+      .replace(/^\s*&&\s*/, '')
+      .replace(/\s*&&\s*$/, '')
+      .trim();
+
+    if (!counts[lineNum]) {
+      counts[lineNum] = 0;
+      order.push(lineNum);
+      map[lineNum] = { lineNum, path, method, constraints };
+    }
+    counts[lineNum]++;
+  }
+
+  entries = order.map(k => ({ ...map[k], hitCount: counts[k] }));
+
+  const total = Object.values(counts).reduce((a,b)=>a+b,0);
+  document.getElementById('parse-summary').textContent =
+    `${entries.length} unique mock${entries.length !== 1 ? 's' : ''} found, ${total} total hits`;
+
+  renderEntries();
+  document.getElementById('tab-annotate').disabled = false;
+  document.getElementById('tab-viz').disabled = false;
+  switchTab(1);
+}
+
+function renderEntries() {
+  const list = document.getElementById('entries-list');
+  if (!entries.length) {
+    list.innerHTML = '<div class="empty-state">No entries parsed yet.</div>';
+    return;
+  }
+
+  list.innerHTML = entries.map((e, i) => {
+    const ann = annotations[e.lineNum] || {};
+    const hasAnn = ann.className || ann.relClass || ann.downstream;
+    const methodClass = `method-${e.method}`;
+    return `
+      <div class="mock-entry" id="entry-${i}">
+        <div class="mock-entry-header" onclick="toggleEntry(${i})">
+          ${hasAnn ? '<div class="annotated-dot"></div>' : '<div style="width:7px;flex-shrink:0"></div>'}
+          <span class="method-badge ${methodClass}">${e.method}</span>
+          <span class="path-text">${e.path}</span>
+          <span class="line-badge">L${e.lineNum}</span>
+          <span class="hit-badge">${e.hitCount}&times;</span>
+        </div>
+        ${e.constraints ? `<div class="constraint-text">${e.constraints}</div>` : ''}
+        <div class="annotation-body" id="ann-${i}">
+          <div class="annotation-grid">
+            <div class="field-group">
+              <label class="field-label">Class</label>
+              <input class="field-input" placeholder="e.g. RentalMockFeature" value="${ann.className||''}" oninput="saveAnn(${i},'className',this.value)">
+            </div>
+            <div></div>
+            <div class="field-group full">
+              <label class="field-label">Related Call (optional)</label>
+              <div class="related-row">
+                <input class="field-input" placeholder="Class" value="${ann.relClass||''}" oninput="saveAnn(${i},'relClass',this.value)">
+                <input class="field-input" placeholder="Line #" value="${ann.relLine||''}" oninput="saveAnn(${i},'relLine',this.value)">
+                <input class="field-input" placeholder="Field name" value="${ann.relField||''}" oninput="saveAnn(${i},'relField',this.value)">
+              </div>
+            </div>
+            <div class="field-group full">
+              <label class="field-label">Downstream Connection</label>
+              <textarea style="height:60px;font-family:var(--font-sans);font-size:12px;" placeholder="Freeform notes on downstream effects..." oninput="saveAnn(${i},'downstream',this.value)">${ann.downstream||''}</textarea>
+            </div>
+          </div>
+        </div>
+      </div>`;
+  }).join('');
+}
+
+function toggleEntry(i) {
+  document.getElementById(`ann-${i}`).classList.toggle('open');
+}
+
+function saveAnn(i, field, value) {
+  const e = entries[i];
+  if (!annotations[e.lineNum]) annotations[e.lineNum] = {};
+  annotations[e.lineNum][field] = value;
+
+  const header = document.querySelector(`#entry-${i} .mock-entry-header`);
+  const dot = header.firstElementChild;
+  const ann = annotations[e.lineNum];
+  const hasAnn = ann.className || ann.relClass || ann.downstream;
+  if (hasAnn) {
+    dot.className = 'annotated-dot';
+    dot.removeAttribute('style');
+  } else {
+    dot.className = '';
+    dot.setAttribute('style', 'width:7px;flex-shrink:0');
+  }
+}
+
+function renderViz() {
+  const canvas = document.getElementById('viz-canvas');
+  if (!entries.length) return;
+
+  const nodeW = 260, nodeH = 54, colX = 30, gap = 22;
+  const svgW = 560;
+  const svgH = entries.length * (nodeH + gap) + 80;
+
+  const colorMap = { 'GET': '#185FA5', 'POST': '#0F6E56', 'ANY': '#5F5E5A' };
+  const fillMap  = { 'GET': '#E6F1FB', 'POST': '#E1F5EE', 'ANY': '#F1EFE8' };
+
+  let nodeEls = '';
+  let arrowEls = '';
+  let nodePositions = {};
+
+  entries.forEach((e, i) => {
+    const y = 50 + i * (nodeH + gap);
+    const cx = colX + nodeW / 2;
+    const cy = y + nodeH / 2;
+    nodePositions[e.lineNum] = { x: colX, y, cx, cy };
+
+    const ann = annotations[e.lineNum] || {};
+    const hasAnn = ann.className || ann.downstream;
+    const stroke = colorMap[e.method] || '#5F5E5A';
+    const fill = fillMap[e.method] || '#F1EFE8';
+    const textColor = colorMap[e.method] || '#5F5E5A';
+    const pathShort = e.path.length > 34 ? e.path.slice(0, 32) + '…' : e.path;
+
+    nodeEls += `
+      <g style="cursor:pointer" onclick="switchTab(1);setTimeout(()=>{const el=document.getElementById('ann-${i}');if(el){el.classList.add('open');el.scrollIntoView({behavior:'smooth',block:'nearest'})}},100)">
+        <rect x="${colX}" y="${y}" width="${nodeW}" height="${nodeH}" rx="8" fill="${fill}" stroke="${stroke}" stroke-width="1.2"/>
+        <text x="${colX+10}" y="${y+19}" font-size="11" fill="${textColor}" font-weight="600" font-family="system-ui,sans-serif">${e.method}</text>
+        <text x="${colX+46}" y="${y+19}" font-size="11" fill="${stroke}" font-family="monospace">${pathShort}</text>
+        <text x="${colX+10}" y="${y+38}" font-size="10" fill="#888780" font-family="system-ui,sans-serif">L${e.lineNum}  ·  ${e.hitCount} hit${e.hitCount>1?'s':''}</text>
+        ${ann.className ? `<text x="${colX+nodeW-8}" y="${y+38}" font-size="10" fill="#888780" font-family="system-ui,sans-serif" text-anchor="end">${ann.className}</text>` : ''}
+        ${hasAnn ? `<circle cx="${colX+nodeW-10}" cy="${y+14}" r="4" fill="#1D9E75"/>` : ''}
+      </g>`;
+  });
+
+  entries.forEach((e) => {
+    const ann = annotations[e.lineNum] || {};
+    if (!ann.relLine) return;
+    const relLineNum = parseInt(ann.relLine);
+    const from = nodePositions[e.lineNum];
+    const to = nodePositions[relLineNum];
+    if (!from || !to) return;
+
+    const x1 = from.x + nodeW;
+    const y1 = from.cy;
+    const x2 = to.x + nodeW;
+    const y2 = to.cy;
+    const mx = x1 + 44;
+
+    arrowEls += `
+      <path d="M${x1} ${y1} C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}" fill="none" stroke="#1D9E75" stroke-width="1.5" stroke-dasharray="5 3" marker-end="url(#rel-arrow)"/>
+      ${ann.relField ? `<text x="${mx+6}" y="${(y1+y2)/2}" font-size="10" fill="#1D9E75" font-family="system-ui,sans-serif" dominant-baseline="central">.${ann.relField}</text>` : ''}`;
+  });
+
+  canvas.innerHTML = `
+    <svg width="100%" viewBox="0 0 ${svgW} ${svgH}" style="display:block">
+      <defs>
+        <marker id="rel-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M2 1L8 5L2 9" fill="none" stroke="#1D9E75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </marker>
+      </defs>
+      <text x="${svgW/2}" y="28" font-size="11" fill="#888780" font-family="system-ui,sans-serif" text-anchor="middle">Click any node to jump to its annotation</text>
+      ${nodeEls}
+      ${arrowEls}
+    </svg>`;
+}
+</script>
+</body>
+</html>
