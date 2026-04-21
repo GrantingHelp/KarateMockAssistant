@@ -186,6 +186,10 @@
   <div class="parse-row">
     <button class="primary" onclick="parseLog()">Parse Log</button>
     <span class="parse-summary" id="parse-summary"></span>
+    <div style="margin-left:auto;display:flex;gap:8px;">
+      <button class="secondary" onclick="exportAnnotations()">Export annotations</button>
+      <label class="secondary" style="cursor:pointer;margin:0;">Import annotations<input type="file" accept=".json" onchange="importAnnotations(event)" style="display:none"></label>
+    </div>
   </div>
 </div>
 
@@ -203,8 +207,7 @@
 <div class="phase" id="phase-2">
   <div class="viz-toolbar">
     <p class="hint" style="margin:0;">
-      <span style="color:#1D9E75;">&#8594; solid</span> = matched downstream &nbsp;|&nbsp;
-      <span style="color:#BA7517;">&#8594; dashed</span> = unmatched
+      <span style="color:#185FA5;">&#8594;</span> = param source connection
     </p>
     <button class="viz-toggle-btn" id="viz-toggle-btn" onclick="toggleUnannotated()">Hide unannotated</button>
   </div>
@@ -217,6 +220,7 @@ let annotations = {};
 let checked = {};
 let hideUnannotated = false;
 let filterCheckedOnly = false;
+let pendingImport = null;
 
 function switchTab(idx) {
   document.querySelectorAll('.phase').forEach((p,i) => p.classList.toggle('active', i === idx));
@@ -301,6 +305,7 @@ function parseLog() {
     `${entries.length} unique mock${entries.length !== 1 ? 's' : ''} found, ${total} total hits`;
 
   renderEntries();
+  applyImport();
   document.getElementById('tab-annotate').disabled = false;
   document.getElementById('tab-viz').disabled = false;
   switchTab(1);
@@ -308,7 +313,7 @@ function parseLog() {
 
 function hasAnnotation(lineNum) {
   const ann = annotations[lineNum] || {};
-  return !!(ann.className || ann.responseFile || ann.downClass || ann.origClass || ann.notes);
+  return !!(ann.className || ann.responseFile || ann.origClass || ann.notes);
 }
 
 function renderEntries() {
@@ -371,25 +376,6 @@ function renderEntries() {
               </div>
             </div>
 
-            <div class="section-label">
-              Feeds Into
-              <span class="section-pill outbound">output used by next call</span>
-            </div>
-            <div class="three-col">
-              <div class="field-group">
-                <label class="field-label">Target file</label>
-                <input class="field-input" placeholder="FeatureFile.feature" value="${ann.downClass||''}" oninput="saveAnn(${i},'downClass',this.value)">
-              </div>
-              <div class="field-group">
-                <label class="field-label">Target line</label>
-                <input class="field-input" placeholder="0" value="${ann.downLine||''}" oninput="saveAnn(${i},'downLine',this.value)">
-              </div>
-              <div class="field-group">
-                <label class="field-label">Target field</label>
-                <input class="field-input" placeholder="fieldName" value="${ann.downField||''}" oninput="saveAnn(${i},'downField',this.value)">
-              </div>
-            </div>
-
             <div class="section-label">Notes</div>
             <div class="field-group full">
               <textarea style="height:64px;font-family:var(--font-sans);font-size:12px;background:var(--color-background-primary);color:var(--color-text-primary);" placeholder="Anything worth noting about this mock — edge cases, gotchas, context..." oninput="saveAnn(${i},'notes',this.value)">${ann.notes||''}</textarea>
@@ -440,6 +426,65 @@ function saveAnn(i, field, value) {
   } else {
     dot.className = '';
     dot.setAttribute('style', 'width:7px;flex-shrink:0');
+  }
+}
+
+function makeFingerprint(e) {
+  const method = e.method || 'ANY';
+  const constraints = e.constraints || '';
+  return `${method}|${e.path}|${constraints}`;
+}
+
+function exportAnnotations() {
+  if (!entries.length) return;
+  const payload = {};
+  entries.forEach(e => {
+    const ann = annotations[e.lineNum];
+    if (!ann || !hasAnnotation(e.lineNum)) return;
+    const fp = makeFingerprint(e);
+    payload[fp] = { ...ann };
+  });
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'mock-annotations.json';
+  a.click();
+}
+
+function importAnnotations(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    try {
+      const payload = JSON.parse(e.target.result);
+      pendingImport = payload;
+      const importCount = Object.keys(payload).length;
+      document.getElementById('parse-summary').textContent =
+        `Annotations loaded (${importCount} entries). Parse a log to apply them.`;
+    } catch {
+      alert('Invalid annotation file.');
+    }
+  };
+  reader.readAsText(file);
+  event.target.value = '';
+}
+
+function applyImport() {
+  if (!pendingImport || !entries.length) return;
+  let matched = 0;
+  entries.forEach(e => {
+    const fp = makeFingerprint(e);
+    if (pendingImport[fp]) {
+      annotations[e.lineNum] = { ...annotations[e.lineNum], ...pendingImport[fp] };
+      matched++;
+    }
+  });
+  pendingImport = null;
+  if (matched > 0) {
+    renderEntries();
+    document.getElementById('parse-summary').textContent +=
+      `  ·  ${matched} annotation${matched !== 1 ? 's' : ''} restored`;
   }
 }
 
@@ -497,19 +542,29 @@ function renderViz() {
       </g>`;
   });
 
-  // only downstream connection draws arrows
+  // build fingerprint map: featureFile+scenarioLine -> lineNum
+  // for param source matching
+  const fingerprintMap = {};
+  entries.forEach(e => {
+    const ann = annotations[e.lineNum] || {};
+    const featFile = (ann.className || '').trim().toLowerCase();
+    const scenLine = (ann.classLineNum || String(e.lineNum)).trim();
+    if (featFile && scenLine) {
+      fingerprintMap[`${featFile}|${scenLine}`] = e.lineNum;
+    }
+  });
+
+  // param source arrows: source entry -> dependent entry
   visible.forEach((e) => {
     const ann = annotations[e.lineNum] || {};
-    if (!ann.downLine) return;
-    const downLineNum = parseInt(ann.downLine);
-    const from = nodePositions[e.lineNum];
-    const to = nodePositions[downLineNum];
+    if (!ann.origClass || !ann.origLine) return;
+    const srcFile = ann.origClass.trim().toLowerCase();
+    const srcLine = ann.origLine.trim();
+    const srcLineNum = fingerprintMap[`${srcFile}|${srcLine}`];
+    if (srcLineNum === undefined) return;
+    const from = nodePositions[srcLineNum];
+    const to = nodePositions[e.lineNum];
     if (!from || !to) return;
-
-    const matched = parsedLines.has(downLineNum);
-    const arrowColor = matched ? '#1D9E75' : '#BA7517';
-    const dashAttr = matched ? '' : 'stroke-dasharray="5 3"';
-    const markerId = matched ? 'arr-matched' : 'arr-unmatched';
 
     const x1 = colX + nodeW;
     const y1 = from.cy;
@@ -518,18 +573,15 @@ function renderViz() {
     const mx = x1 + 50;
 
     arrowEls += `
-      <path d="M${x1} ${y1} C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}" fill="none" stroke="${arrowColor}" stroke-width="1.8" ${dashAttr} marker-end="url(#${markerId})"/>
-      ${ann.downField ? `<text x="${mx+5}" y="${(y1+y2)/2}" font-size="10" fill="${arrowColor}" font-family="system-ui,sans-serif" dominant-baseline="central">.${ann.downField}</text>` : ''}`;
+      <path d="M${x1} ${y1} C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}" fill="none" stroke="#185FA5" stroke-width="1.8" marker-end="url(#arr-param)"/>
+      ${ann.origField ? `<text x="${mx+5}" y="${(y1+y2)/2}" font-size="10" fill="#185FA5" font-family="system-ui,sans-serif" dominant-baseline="central">.${ann.origField}</text>` : ''}`;
   });
 
   canvas.innerHTML = `
     <svg width="100%" viewBox="0 0 ${svgW} ${svgH}" style="display:block">
       <defs>
-        <marker id="arr-matched" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-          <path d="M2 1L8 5L2 9" fill="none" stroke="#1D9E75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-        </marker>
-        <marker id="arr-unmatched" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-          <path d="M2 1L8 5L2 9" fill="none" stroke="#BA7517" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        <marker id="arr-param" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M2 1L8 5L2 9" fill="none" stroke="#185FA5" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
         </marker>
       </defs>
       <text x="${svgW/2}" y="28" font-size="11" fill="#888780" font-family="system-ui,sans-serif" text-anchor="middle">Click any node to jump to its annotation</text>
