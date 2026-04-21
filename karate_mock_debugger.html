@@ -181,6 +181,10 @@
 
 <div class="phase active" id="phase-0">
   <p class="hint">Paste your Karate mock log output below. Auth calls (<code>/auth/logon*</code>) are automatically filtered.</p>
+  <div style="margin-bottom:10px;">
+    <label class="field-label" style="display:block;margin-bottom:4px;">Test run label</label>
+    <input class="field-input" id="session-label" placeholder="e.g. ReservationFlow — happy path" style="width:100%">
+  </div>
   <textarea id="log-input" placeholder="2026-04-20T18:20:07.507-05:00 DEBUG [com.intuit.karate.():] scenario matched at line 151: pathMatches('/location/branch/{peopleSoftId}') && pathParams.peopleSoftId == '1011011'
 ..."></textarea>
   <div class="parse-row">
@@ -492,8 +496,6 @@ function renderViz() {
   const canvas = document.getElementById('viz-canvas');
   if (!entries.length) return;
 
-  const parsedLines = new Set(entries.map(e => e.lineNum));
-
   const visible = hideUnannotated
     ? entries.filter(e => hasAnnotation(e.lineNum))
     : entries;
@@ -503,9 +505,12 @@ function renderViz() {
     return;
   }
 
-  const nodeW = 270, nodeH = 58, colX = 30, gap = 20;
-  const svgW = 590;
-  const svgH = visible.length * (nodeH + gap) + 80;
+  const sessionLabel = (document.getElementById('session-label').value || '').trim();
+
+  const nodeW = 440, nodeH = 48, colX = 30, gap = 20;
+  const svgW = 680;
+  const titleOffset = sessionLabel ? 50 : 36;
+  const svgH = visible.length * (nodeH + gap) + titleOffset + 20;
 
   const colorMap = { 'GET': '#185FA5', 'POST': '#0F6E56', 'ANY': '#5F5E5A' };
   const fillMap  = { 'GET': '#E6F1FB', 'POST': '#E1F5EE', 'ANY': '#F1EFE8' };
@@ -517,33 +522,35 @@ function renderViz() {
   entries.forEach((e, i) => { entryIndexMap[e.lineNum] = i; });
 
   visible.forEach((e, vi) => {
-    const y = 50 + vi * (nodeH + gap);
+    const y = titleOffset + vi * (nodeH + gap);
     const cy = y + nodeH / 2;
-    nodePositions[e.lineNum] = { y, cy };
+    nodePositions[e.lineNum] = { y, cy, vi };
 
     const ann = annotations[e.lineNum] || {};
     const annotated = hasAnnotation(e.lineNum);
     const stroke = colorMap[e.method] || '#5F5E5A';
     const fill = fillMap[e.method] || '#F1EFE8';
     const textColor = colorMap[e.method] || '#5F5E5A';
-    const pathShort = e.path.length > 36 ? e.path.slice(0, 34) + '…' : e.path;
+    const pathShort = e.path.length > 42 ? e.path.slice(0, 40) + '…' : e.path;
     const origIdx = entryIndexMap[e.lineNum];
-    const lineDisplay = ann.classLineNum || String(e.lineNum);
-    const meta2 = [ann.className, ann.responseFile].filter(Boolean).join('  ·  ');
+
+    // meta row: feature file · response file, truncated to fit node
+    const featFile = ann.className || '';
+    const respFile = ann.responseFile || '';
+    const metaRaw = [featFile, respFile].filter(Boolean).join('  ·  ');
+    const metaShort = metaRaw.length > 56 ? metaRaw.slice(0, 54) + '…' : metaRaw;
 
     nodeEls += `
       <g style="cursor:pointer" onclick="switchTab(1);setTimeout(()=>{const el=document.getElementById('ann-${origIdx}');if(el){el.classList.add('open');el.scrollIntoView({behavior:'smooth',block:'nearest'})}},100)">
         <rect x="${colX}" y="${y}" width="${nodeW}" height="${nodeH}" rx="8" fill="${fill}" stroke="${stroke}" stroke-width="1.2"/>
-        <text x="${colX+10}" y="${y+18}" font-size="11" fill="${textColor}" font-weight="600" font-family="system-ui,sans-serif">${e.method}</text>
-        <text x="${colX+46}" y="${y+18}" font-size="11" fill="${stroke}" font-family="monospace">${pathShort}</text>
-        <text x="${colX+10}" y="${y+36}" font-size="10" fill="#888780" font-family="system-ui,sans-serif">L${lineDisplay}  ·  ${e.hitCount} hit${e.hitCount>1?'s':''}</text>
-        ${meta2 ? `<text x="${colX+10}" y="${y+50}" font-size="10" fill="#888780" font-family="system-ui,sans-serif">${meta2}</text>` : ''}
-        ${annotated ? `<circle cx="${colX+nodeW-10}" cy="${y+14}" r="4" fill="#1D9E75"/>` : ''}
+        <text x="${colX+10}" y="${y+17}" font-size="11" fill="${textColor}" font-weight="600" font-family="system-ui,sans-serif">${e.method}</text>
+        <text x="${colX+46}" y="${y+17}" font-size="11" fill="${stroke}" font-family="monospace">${pathShort}</text>
+        ${metaShort ? `<text x="${colX+10}" y="${y+35}" font-size="10" fill="#888780" font-family="system-ui,sans-serif">${metaShort}</text>` : ''}
+        ${annotated ? `<circle cx="${colX+nodeW-10}" cy="${y+13}" r="4" fill="#1D9E75"/>` : ''}
       </g>`;
   });
 
   // build fingerprint map: featureFile+scenarioLine -> lineNum
-  // for param source matching
   const fingerprintMap = {};
   entries.forEach(e => {
     const ann = annotations[e.lineNum] || {};
@@ -554,7 +561,9 @@ function renderViz() {
     }
   });
 
-  // param source arrows: source entry -> dependent entry
+  // count how many arrows leave each source node to stagger exit y positions
+  const exitCounts = {};
+  const arrowList = [];
   visible.forEach((e) => {
     const ann = annotations[e.lineNum] || {};
     if (!ann.origClass || !ann.origLine) return;
@@ -565,17 +574,33 @@ function renderViz() {
     const from = nodePositions[srcLineNum];
     const to = nodePositions[e.lineNum];
     if (!from || !to) return;
+    if (!exitCounts[srcLineNum]) exitCounts[srcLineNum] = 0;
+    arrowList.push({ srcLineNum, destLineNum: e.lineNum, ann, exitIdx: exitCounts[srcLineNum] });
+    exitCounts[srcLineNum]++;
+  });
 
+  arrowList.forEach(({ srcLineNum, destLineNum, ann, exitIdx }) => {
+    const from = nodePositions[srcLineNum];
+    const to = nodePositions[destLineNum];
+    const totalExits = exitCounts[srcLineNum];
+    // stagger exit point vertically across the node height
+    const staggerStep = nodeH / (totalExits + 1);
+    const exitY = from.y + staggerStep * (exitIdx + 1);
+    const entryY = to.cy;
     const x1 = colX + nodeW;
-    const y1 = from.cy;
     const x2 = colX + nodeW;
-    const y2 = to.cy;
-    const mx = x1 + 50;
+    // offset curve width slightly per arrow to avoid overlap
+    const mx = x1 + 36 + exitIdx * 14;
 
     arrowEls += `
-      <path d="M${x1} ${y1} C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}" fill="none" stroke="#185FA5" stroke-width="1.8" marker-end="url(#arr-param)"/>
-      ${ann.origField ? `<text x="${mx+5}" y="${(y1+y2)/2}" font-size="10" fill="#185FA5" font-family="system-ui,sans-serif" dominant-baseline="central">.${ann.origField}</text>` : ''}`;
+      <path d="M${x1} ${exitY} C${mx} ${exitY} ${mx} ${entryY} ${x2} ${entryY}" fill="none" stroke="#185FA5" stroke-width="1.6" marker-end="url(#arr-param)"/>
+      ${ann.origField ? `<text x="${mx+4}" y="${(exitY+entryY)/2}" font-size="10" fill="#185FA5" font-family="system-ui,sans-serif" dominant-baseline="central">.${ann.origField}</text>` : ''}`;
   });
+
+  const titleEl = sessionLabel
+    ? `<text x="${svgW/2}" y="22" font-size="13" font-weight="500" fill="#3d3d3a" font-family="system-ui,sans-serif" text-anchor="middle">${sessionLabel}</text>
+       <text x="${svgW/2}" y="40" font-size="11" fill="#888780" font-family="system-ui,sans-serif" text-anchor="middle">Click any node to jump to its annotation</text>`
+    : `<text x="${svgW/2}" y="22" font-size="11" fill="#888780" font-family="system-ui,sans-serif" text-anchor="middle">Click any node to jump to its annotation</text>`;
 
   canvas.innerHTML = `
     <svg width="100%" viewBox="0 0 ${svgW} ${svgH}" style="display:block">
@@ -584,7 +609,7 @@ function renderViz() {
           <path d="M2 1L8 5L2 9" fill="none" stroke="#185FA5" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
         </marker>
       </defs>
-      <text x="${svgW/2}" y="28" font-size="11" fill="#888780" font-family="system-ui,sans-serif" text-anchor="middle">Click any node to jump to its annotation</text>
+      ${titleEl}
       ${nodeEls}
       ${arrowEls}
     </svg>`;
